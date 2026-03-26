@@ -34,7 +34,11 @@ class ProofClickStore(
     init {
         repository.seedDefaults()
         val home = repository.home()
+        val savedLanguage = repository.loadLanguageCode()
+            ?.let { code -> runCatching { AppLanguage.valueOf(code) }.getOrNull() }
         _state.value = _state.value.copy(
+            language = savedLanguage ?: _state.value.language,
+            languageSelected = savedLanguage != null,
             checklist = repository.checklist(),
             latestSession = repository.latestSession(),
             homeDefinition = home,
@@ -47,7 +51,8 @@ class ProofClickStore(
     fun onIntent(intent: ProofClickIntent) {
         when (intent) {
             is ProofClickIntent.SetLanguage -> {
-                _state.value = _state.value.copy(language = intent.language)
+                repository.saveLanguageCode(intent.language.name)
+                _state.value = _state.value.copy(language = intent.language, languageSelected = true)
             }
             ProofClickIntent.ShowPermissionRationale -> _state.value = _state.value.copy(permissionRationaleOpen = true)
             ProofClickIntent.DismissPermissionRationale -> _state.value = _state.value.copy(permissionRationaleOpen = false)
@@ -144,8 +149,8 @@ class ProofClickStore(
             manualModeActive = false,
             latestSession = repository.latestSession(),
             snack = text(
-                en = "10-second check started",
-                ru = "10-секундная сессия начата"
+                en = "New check started",
+                ru = "Новая проверка начата"
             )
         )
     }

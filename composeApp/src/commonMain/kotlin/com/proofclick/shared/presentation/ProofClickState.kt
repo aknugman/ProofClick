@@ -7,6 +7,7 @@ import com.proofclick.shared.domain.ProofSession
 
 data class ProofClickState(
     val language: AppLanguage = AppLanguage.EN,
+    val languageSelected: Boolean = false,
     val isBusy: Boolean = false,
     val permissionRationaleOpen: Boolean = false,
     val checklist: List<ChecklistItem> = emptyList(),

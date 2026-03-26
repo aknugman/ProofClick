@@ -1,6 +1,9 @@
 package com.proofclick.shared.ui
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -20,7 +23,7 @@ actual fun PlatformPhotoPreview(localPath: String, modifier: Modifier) {
         if (!file.exists()) {
             null
         } else {
-            BitmapFactory.decodeFile(localPath)
+            decodeBitmapRespectingExif(localPath)
         }
     }
 
@@ -38,4 +41,26 @@ actual fun PlatformPhotoPreview(localPath: String, modifier: Modifier) {
             Text("Превью недоступно")
         }
     }
+}
+
+private fun decodeBitmapRespectingExif(localPath: String): Bitmap? {
+    val source = BitmapFactory.decodeFile(localPath) ?: return null
+    val orientation = runCatching {
+        ExifInterface(localPath).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+    }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+
+    val matrix = Matrix().apply {
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> postScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> postScale(1f, -1f)
+        }
+    }
+
+    if (matrix.isIdentity) return source
+    val rotated = Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+    if (rotated != source) source.recycle()
+    return rotated
 }

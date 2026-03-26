@@ -14,6 +14,12 @@ CREATE TABLE home_config (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE app_settings (
+    id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+    language_code TEXT,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE proof_session (
     id TEXT NOT NULL PRIMARY KEY,
     mode TEXT NOT NULL,
@@ -50,6 +56,13 @@ VALUES (1, ?, ?, ?, ?, ?);
 
 selectHomeConfig:
 SELECT * FROM home_config WHERE id = 1;
+
+upsertAppSettings:
+INSERT OR REPLACE INTO app_settings(id, language_code, updated_at)
+VALUES (1, ?, ?);
+
+selectAppSettings:
+SELECT * FROM app_settings WHERE id = 1;
 
 insertSession:
 INSERT INTO proof_session(id, mode, status, created_at, signed_at, latitude, longitude, confirmed_manually)

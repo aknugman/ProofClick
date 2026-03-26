@@ -59,8 +59,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.Settings
 import com.proofclick.shared.presentation.AppLanguage
 import com.proofclick.shared.presentation.ProofClickIntent
@@ -132,10 +134,10 @@ private fun uiText(language: AppLanguage): UiText {
     return if (language == AppLanguage.RU) {
         UiText(
             appName = "PROOFCLICK",
-            appSubtitle = "Документируйте безопасность дома за 10 секунд",
+            appSubtitle = "Документируйте безопасность дома быстро и просто",
             houseStatus = "СОСТОЯНИЕ ДОМА",
             safe = "SAFE",
-            startCheck = "НАЧАТЬ 10s ПРОВЕРКУ",
+            startCheck = "НОВАЯ ПРОВЕРКА",
             setup1 = "Шаг 1",
             defineHome = "Определите дом",
             wifiSsid = "Домашний SSID",
@@ -183,10 +185,10 @@ private fun uiText(language: AppLanguage): UiText {
     } else {
         UiText(
             appName = "PROOFCLICK",
-            appSubtitle = "Document home safety in 10 seconds",
+            appSubtitle = "Document home safety quickly and simply",
             houseStatus = "HOUSE STATUS",
             safe = "SAFE",
-            startCheck = "START 10s CHECK",
+            startCheck = "NEW CHECK",
             setup1 = "Setup 1",
             defineHome = "Define Home",
             wifiSsid = "Wi-Fi SSID",
@@ -240,7 +242,6 @@ fun AppRoot() {
     val store = rememberStore()
     val state by store.state.collectAsState()
     var tab by remember { mutableStateOf(MainTab.HOME) }
-    var onboardingOpen by remember { mutableStateOf(true) }
     var selectedPhoto by remember { mutableStateOf<ProofPhoto?>(null) }
     val snackState = remember { SnackbarHostState() }
     val text = uiText(state.language)
@@ -252,7 +253,7 @@ fun AppRoot() {
         }
     }
 
-    if (onboardingOpen) {
+    if (!state.languageSelected) {
         MaterialTheme(
             colorScheme = darkColorScheme(
                 primary = androidx.compose.ui.graphics.Color(0xFF40D97A),
@@ -266,9 +267,13 @@ fun AppRoot() {
                 onSurface = androidx.compose.ui.graphics.Color(0xFFE9F0F4)
             )
         ) {
-            OnboardingScreen(
-                text = text,
-                onStart = { onboardingOpen = false }
+            LanguageSelectionScreen(
+                onPickRussian = {
+                    store.onIntent(ProofClickIntent.SetLanguage(AppLanguage.RU))
+                },
+                onPickEnglish = {
+                    store.onIntent(ProofClickIntent.SetLanguage(AppLanguage.EN))
+                }
             )
         }
         return
@@ -375,24 +380,32 @@ fun AppRoot() {
 }
 
 @Composable
-private fun OnboardingScreen(text: UiText, onStart: () -> Unit) {
+private fun LanguageSelectionScreen(
+    onPickRussian: () -> Unit,
+    onPickEnglish: () -> Unit
+) {
     Surface(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(24.dp),
-            verticalArrangement = Arrangement.SpaceBetween
+            verticalArrangement = Arrangement.Center
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(text.appName, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold)
-                Text(text.onboardingTitle, style = MaterialTheme.typography.headlineSmall)
-                Text(text.onboardingBody, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Button(
-                onClick = onStart,
-                modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 56.dp)
-            ) {
-                Text(text.getStarted)
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text("PROOFCLICK", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold)
+                Text("Выберите язык / Choose language", style = MaterialTheme.typography.titleMedium)
+                Button(
+                    onClick = onPickRussian,
+                    modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 56.dp)
+                ) {
+                    Text("Русский")
+                }
+                OutlinedButton(
+                    onClick = onPickEnglish,
+                    modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 56.dp)
+                ) {
+                    Text("English")
+                }
             }
         }
     }
@@ -405,6 +418,8 @@ private fun HomeScreen(
     text: UiText
 ) {
     val state by store.state.collectAsState()
+    val isAllFixed = state.latestSession?.status == com.proofclick.shared.domain.SessionStatus.SAFE && state.activeSessionId == null
+    val isNotFixed = !isAllFixed
     val enabledItems = state.checklist.filter { it.enabled }
     val activeItem = enabledItems.getOrNull(state.captureIndex)
     val ctaPulse by rememberInfiniteTransition(label = "ctaPulse").animateFloat(
@@ -436,6 +451,20 @@ private fun HomeScreen(
                         state.latestSession?.photos?.lastOrNull()?.overlayText ?: text.emptyHistory,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        StatusBadge(
+                            icon = Icons.Rounded.CheckCircle,
+                            label = if (text.homeTab == "Дом") "Все зафиксировано / Дома" else "All fixed / Home",
+                            active = isAllFixed,
+                            activeColor = androidx.compose.ui.graphics.Color(0xFF39C96B)
+                        )
+                        StatusBadge(
+                            icon = Icons.Rounded.WarningAmber,
+                            label = if (text.homeTab == "Дом") "Не зафиксировано" else "Not fixed",
+                            active = isNotFixed,
+                            activeColor = androidx.compose.ui.graphics.Color(0xFFFF9800)
+                        )
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         AssistChip(onClick = { }, label = { Text(text.todayProof) })
                         AssistChip(onClick = { }, label = { Text(progressLabel) })
@@ -494,6 +523,27 @@ private fun HomeScreen(
         PermissionRationaleDialog(
             language = state.language,
             onDismiss = { store.onIntent(ProofClickIntent.DismissPermissionRationale) }
+        )
+    }
+}
+
+@Composable
+private fun StatusBadge(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    active: Boolean,
+    activeColor: androidx.compose.ui.graphics.Color
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = if (active) activeColor else MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            label,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }

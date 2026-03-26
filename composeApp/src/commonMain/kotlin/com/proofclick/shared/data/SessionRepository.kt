@@ -62,6 +62,17 @@ class SessionRepository(driverFactory: DatabaseDriverFactory) {
         )
     }
 
+    fun saveLanguageCode(languageCode: String) {
+        queries.upsertAppSettings(
+            language_code = languageCode,
+            updated_at = Clock.System.now().toString()
+        )
+    }
+
+    fun loadLanguageCode(): String? {
+        return queries.selectAppSettings().executeAsOneOrNull()?.language_code
+    }
+
     @OptIn(ExperimentalUuidApi::class)
     fun begin(mode: SessionMode, latitude: Double?, longitude: Double?): String {
         val id = Uuid.random().toString()
