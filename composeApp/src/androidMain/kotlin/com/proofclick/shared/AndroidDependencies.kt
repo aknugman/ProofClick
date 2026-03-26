@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import com.proofclick.shared.data.DatabaseDriverFactory
 import com.proofclick.shared.domain.CameraInitializer
 import com.proofclick.shared.domain.HapticFeedbackDriver
+import com.proofclick.shared.domain.LocationProvider
 import com.proofclick.shared.domain.SsidProvider
 import java.util.concurrent.atomic.AtomicReference
 
@@ -20,7 +21,7 @@ internal object AndroidPlatformContext {
 
     fun update(context: Context) {
         appRef.set(context.applicationContext)
-        activityRef.set(context as? ComponentActivity)
+        (context as? ComponentActivity)?.let(activityRef::set)
     }
 }
 
@@ -33,6 +34,7 @@ actual fun createDependencies(): ProofClickDependencies {
     return buildDependencies(
         driverFactory = DatabaseDriverFactory(),
         ssidProvider = SsidProvider(),
+        locationProvider = LocationProvider(),
         cameraInitializer = CameraInitializer(),
         hapticFeedbackDriver = HapticFeedbackDriver()
     )

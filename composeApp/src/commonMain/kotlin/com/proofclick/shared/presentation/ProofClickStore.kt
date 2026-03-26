@@ -2,9 +2,12 @@ package com.proofclick.shared.presentation
 
 import com.proofclick.shared.data.SessionRepository
 import com.proofclick.shared.domain.CameraInitializer
+import com.proofclick.shared.domain.CaptureOutcome
 import com.proofclick.shared.domain.ChecklistItem
+import com.proofclick.shared.domain.GeoPoint
 import com.proofclick.shared.domain.HapticFeedbackDriver
 import com.proofclick.shared.domain.HomeDefinition
+import com.proofclick.shared.domain.LocationProvider
 import com.proofclick.shared.domain.SessionMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -19,6 +22,7 @@ import kotlin.math.round
 class ProofClickStore(
     private val repository: SessionRepository,
     private val ssidProvider: com.proofclick.shared.domain.SsidProvider,
+    private val locationProvider: LocationProvider,
     private val camera: CameraInitializer,
     private val haptic: HapticFeedbackDriver
 ) {
@@ -29,14 +33,22 @@ class ProofClickStore(
 
     init {
         repository.seedDefaults()
+        val home = repository.home()
         _state.value = _state.value.copy(
             checklist = repository.checklist(),
-            latestSession = repository.latestSession()
+            latestSession = repository.latestSession(),
+            homeDefinition = home,
+            selectedLat = home.latitude ?: 0.0,
+            selectedLng = home.longitude ?: 0.0
         )
+        refreshHomeSignals()
     }
 
     fun onIntent(intent: ProofClickIntent) {
         when (intent) {
+            is ProofClickIntent.SetLanguage -> {
+                _state.value = _state.value.copy(language = intent.language)
+            }
             ProofClickIntent.ShowPermissionRationale -> _state.value = _state.value.copy(permissionRationaleOpen = true)
             ProofClickIntent.DismissPermissionRationale -> _state.value = _state.value.copy(permissionRationaleOpen = false)
             ProofClickIntent.SaveHomeDefinition -> saveHome()
@@ -60,18 +72,47 @@ class ProofClickStore(
 
     private fun enabledChecklist(): List<ChecklistItem> = _state.value.checklist.filter { it.enabled }
 
+    private fun text(en: String, ru: String): String {
+        return if (_state.value.language == AppLanguage.RU) ru else en
+    }
+
+    private fun refreshHomeSignals() {
+        scope.launch {
+            val ssid = ssidProvider.currentSsid()
+            val geoPoint = locationProvider.currentGeoPoint()
+            _state.value = _state.value.copy(
+                currentSsid = ssid,
+                currentGeoPoint = geoPoint,
+                selectedLat = geoPoint?.latitude ?: _state.value.selectedLat,
+                selectedLng = geoPoint?.longitude ?: _state.value.selectedLng
+            )
+        }
+    }
+
     private fun saveHome() {
         scope.launch {
             val ssid = ssidProvider.currentSsid()
+            val geoPoint = locationProvider.currentGeoPoint()
+            val home = HomeDefinition(
+                homeSsid = ssid,
+                latitude = geoPoint?.latitude ?: _state.value.selectedLat,
+                longitude = geoPoint?.longitude ?: _state.value.selectedLng,
+                radiusMeters = 100
+            )
             repository.saveHome(
-                HomeDefinition(
-                    homeSsid = ssid,
-                    latitude = _state.value.selectedLat,
-                    longitude = _state.value.selectedLng,
-                    radiusMeters = 100
+                home
+            )
+            _state.value = _state.value.copy(
+                homeDefinition = home,
+                currentSsid = ssid,
+                currentGeoPoint = geoPoint,
+                selectedLat = home.latitude ?: _state.value.selectedLat,
+                selectedLng = home.longitude ?: _state.value.selectedLng,
+                snack = text(
+                    en = "Home saved (SSID + geofence)",
+                    ru = "Дом сохранен (SSID + геозона)"
                 )
             )
-            _state.value = _state.value.copy(snack = "Дом сохранен (SSID + геозона)")
         }
     }
 
@@ -79,11 +120,21 @@ class ProofClickStore(
         val current = _state.value
         val enabledItems = enabledChecklist()
         if (enabledItems.isEmpty()) {
-            _state.value = current.copy(snack = "Добавьте хотя бы один активный пункт чеклиста")
+            _state.value = current.copy(
+                snack = text(
+                    en = "Add at least one active checklist item",
+                    ru = "Добавьте хотя бы один активный пункт чеклиста"
+                )
+            )
             return
         }
         if (!camera.isAvailable()) {
-            _state.value = current.copy(snack = "Камера недоступна на этом устройстве")
+            _state.value = current.copy(
+                snack = text(
+                    en = "Camera is unavailable on this device",
+                    ru = "Камера недоступна на этом устройстве"
+                )
+            )
             return
         }
         val sessionId = repository.begin(SessionMode.CAMERA, current.selectedLat, current.selectedLng)
@@ -91,7 +142,11 @@ class ProofClickStore(
             activeSessionId = sessionId,
             captureIndex = 0,
             manualModeActive = false,
-            snack = "10-секундная сессия начата"
+            latestSession = repository.latestSession(),
+            snack = text(
+                en = "10-second check started",
+                ru = "10-секундная сессия начата"
+            )
         )
     }
 
@@ -103,24 +158,64 @@ class ProofClickStore(
         scope.launch {
             _state.value = current.copy(isBusy = true)
             val shot = camera.capture(item.name)
-            if (shot != null) {
-                val overlay = formatOverlay(shot.timestampIso, shot.latitude, shot.longitude)
-                repository.addPhoto(id, item.name, shot.localPath, overlay)
-                val next = current.captureIndex + 1
-                if (next >= enabledItems.size) {
-                    repository.signSafe(id, manual = false)
+            when (shot) {
+                is CaptureOutcome.Success -> {
+                    val result = shot.result
+                    val overlay = formatOverlay(result.timestampIso, result.latitude, result.longitude)
+                    repository.addPhoto(id, item.name, result.localPath, overlay)
+                    val latestSession = repository.latestSession()
+                    val next = current.captureIndex + 1
+                    if (next >= enabledItems.size) {
+                        repository.signSafe(id, manual = false)
+                        _state.value = _state.value.copy(
+                            isBusy = false,
+                            captureIndex = 0,
+                            activeSessionId = null,
+                            latestSession = repository.latestSession(),
+                            snack = text(
+                                en = "SAFE. Proof session completed",
+                                ru = "SAFE. Сессия подтверждения завершена"
+                            )
+                        )
+                    } else {
+                        _state.value = _state.value.copy(
+                            isBusy = false,
+                            captureIndex = next,
+                            latestSession = latestSession,
+                            snack = text(
+                                en = "Photo saved for ${item.name}",
+                                ru = "Фото сохранено для пункта: ${item.name}"
+                            )
+                        )
+                    }
+                }
+                CaptureOutcome.PermissionDenied -> {
                     _state.value = _state.value.copy(
                         isBusy = false,
-                        captureIndex = 0,
-                        activeSessionId = null,
-                        latestSession = repository.latestSession(),
-                        snack = "SAFE. Сессия подтверждения завершена"
+                        snack = text(
+                            en = "Camera permission denied",
+                            ru = "Доступ к камере не предоставлен"
+                        )
                     )
-                } else {
-                    _state.value = _state.value.copy(isBusy = false, captureIndex = next)
                 }
-            } else {
-                _state.value = _state.value.copy(isBusy = false, snack = "Съемка отменена")
+                CaptureOutcome.CameraUnavailable -> {
+                    _state.value = _state.value.copy(
+                        isBusy = false,
+                        snack = text(
+                            en = "Camera is unavailable on this device",
+                            ru = "Камера недоступна на этом устройстве"
+                        )
+                    )
+                }
+                CaptureOutcome.CaptureFailed -> {
+                    _state.value = _state.value.copy(
+                        isBusy = false,
+                        snack = text(
+                            en = "Capture failed: try again",
+                            ru = "Съемка не удалась: попробуйте снова"
+                        )
+                    )
+                }
             }
         }
     }
@@ -130,7 +225,12 @@ class ProofClickStore(
         val current = _state.value
         val enabledItems = enabledChecklist()
         if (enabledItems.isEmpty()) {
-            _state.value = current.copy(snack = "Добавьте хотя бы один активный пункт чеклиста")
+            _state.value = current.copy(
+                snack = text(
+                    en = "Add at least one active checklist item",
+                    ru = "Добавьте хотя бы один активный пункт чеклиста"
+                )
+            )
             return
         }
         val sessionId = repository.begin(SessionMode.MANUAL, current.selectedLat, current.selectedLng)
@@ -138,7 +238,7 @@ class ProofClickStore(
             activeSessionId = sessionId,
             manualModeActive = true,
             manualCheckedIds = emptySet(),
-            snack = "Режим ручного подтверждения"
+            snack = text(en = "Manual confirmation mode", ru = "Режим ручного подтверждения")
         )
     }
 
@@ -151,7 +251,10 @@ class ProofClickStore(
         val total = enabledChecklist().size
         _state.value = _state.value.copy(
             manualCheckedIds = manualChecks.toSet(),
-            snack = "Отмечено: ${manualChecks.size}/$total"
+            snack = text(
+                en = "Checked: ${manualChecks.size}/$total",
+                ru = "Отмечено: ${manualChecks.size}/$total"
+            )
         )
     }
 
@@ -160,7 +263,9 @@ class ProofClickStore(
         val id = state.activeSessionId ?: return
         val total = state.checklist.count { it.enabled }
         if (manualChecks.size != total) {
-            _state.value = state.copy(snack = "Сначала отметьте все пункты")
+            _state.value = state.copy(
+                snack = text(en = "Mark all items first", ru = "Сначала отметьте все пункты")
+            )
             return
         }
         repository.signSafe(id, manual = true)
@@ -169,7 +274,7 @@ class ProofClickStore(
             manualModeActive = false,
             manualCheckedIds = emptySet(),
             latestSession = repository.latestSession(),
-            snack = "SAFE. Подтверждено вручную"
+            snack = text(en = "SAFE. Confirmed manually", ru = "SAFE. Подтверждено вручную")
         )
     }
 
@@ -177,7 +282,9 @@ class ProofClickStore(
         val state = _state.value
         val title = state.checklistDraft.trim()
         if (title.isEmpty()) {
-            _state.value = state.copy(snack = "Введите название пункта")
+            _state.value = state.copy(
+                snack = text(en = "Enter item title", ru = "Введите название пункта")
+            )
             return
         }
 
@@ -190,7 +297,7 @@ class ProofClickStore(
         _state.value = state.copy(
             checklist = next,
             checklistDraft = "",
-            snack = "Пункт добавлен"
+            snack = text(en = "Item added", ru = "Пункт добавлен")
         )
     }
 
@@ -204,7 +311,7 @@ class ProofClickStore(
         _state.value = state.copy(
             checklist = next,
             manualCheckedIds = manualChecks.toSet(),
-            snack = "Чеклист обновлен"
+            snack = text(en = "Checklist updated", ru = "Чеклист обновлен")
         )
     }
 
@@ -212,14 +319,23 @@ class ProofClickStore(
         val dateTime = timestampIso.replace("T", " ").substringBefore(".")
         val lat = latitude?.let { round(it * 1_000_000.0) / 1_000_000.0 }?.toString() ?: "n/a"
         val lng = longitude?.let { round(it * 1_000_000.0) / 1_000_000.0 }?.toString() ?: "n/a"
-        return "$dateTime | GPS: $lat,$lng"
+        return if (_state.value.language == AppLanguage.RU) {
+            "$dateTime | ГЕО: $lat,$lng"
+        } else {
+            "$dateTime | GPS: $lat,$lng"
+        }
     }
 
     private fun purgeNow() {
         scope.launch {
             val paths = repository.purgeOlderThan(24)
             camera.purgeLocalFiles(paths)
-            _state.value = _state.value.copy(snack = "Очистка приватных данных завершена")
+            _state.value = _state.value.copy(
+                snack = text(
+                    en = "Private data cleanup complete",
+                    ru = "Очистка приватных данных завершена"
+                )
+            )
         }
     }
 }

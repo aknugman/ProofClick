@@ -5,8 +5,11 @@ import app.cash.sqldelight.driver.native.NativeSqliteDriver
 import com.proofclick.db.ProofClickDatabase
 import com.proofclick.shared.data.DatabaseDriverFactory
 import com.proofclick.shared.domain.CameraInitializer
+import com.proofclick.shared.domain.CaptureOutcome
 import com.proofclick.shared.domain.CaptureResult
+import com.proofclick.shared.domain.GeoPoint
 import com.proofclick.shared.domain.HapticFeedbackDriver
+import com.proofclick.shared.domain.LocationProvider
 import com.proofclick.shared.domain.SsidProvider
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.ObjCObjectVar
@@ -42,6 +45,7 @@ import kotlin.coroutines.resume
 actual fun createDependencies(): ProofClickDependencies = buildDependencies(
     driverFactory = DatabaseDriverFactory(),
     ssidProvider = SsidProvider(),
+    locationProvider = LocationProvider(),
     cameraInitializer = CameraInitializer(),
     hapticFeedbackDriver = HapticFeedbackDriver()
 )
@@ -54,24 +58,34 @@ actual class SsidProvider {
     actual suspend fun currentSsid(): String? = "IOS_HOME_SSID"
 }
 
+actual class LocationProvider {
+    actual suspend fun currentGeoPoint(): GeoPoint? {
+        val location = currentLocationBestEffort() ?: return null
+        return GeoPoint(location.latitude, location.longitude)
+    }
+}
+
 actual class CameraInitializer {
+    private var activeDelegate: AVCapturePhotoCaptureDelegateProtocol? = null
+
     actual fun isAvailable(): Boolean =
         AVCaptureDevice.defaultDeviceWithMediaType(AVMediaTypeVideo) != null
 
     @OptIn(ExperimentalForeignApi::class)
-    actual suspend fun capture(itemName: String): CaptureResult? {
-        val camera = AVCaptureDevice.defaultDeviceWithMediaType(AVMediaTypeVideo) ?: return null
+    actual suspend fun capture(itemName: String): CaptureOutcome {
+        val camera = AVCaptureDevice.defaultDeviceWithMediaType(AVMediaTypeVideo)
+            ?: return CaptureOutcome.CameraUnavailable
         val authorized = ensureCameraAuthorization()
-        if (!authorized) return null
+        if (!authorized) return CaptureOutcome.PermissionDenied
 
         val session = AVCaptureSession()
         val input = memScoped {
             val err = alloc<ObjCObjectVar<platform.Foundation.NSError?>>()
             AVCaptureDeviceInput.deviceInputWithDevice(camera, err.ptr) as? AVCaptureDeviceInput
-        } ?: return null
+        } ?: return CaptureOutcome.CameraUnavailable
         val output = AVCapturePhotoOutput()
 
-        if (!session.canAddInput(input) || !session.canAddOutput(output)) return null
+        if (!session.canAddInput(input) || !session.canAddOutput(output)) return CaptureOutcome.CameraUnavailable
         session.addInput(input)
         session.addOutput(output)
         session.startRunning()
@@ -88,28 +102,34 @@ actual class CameraInitializer {
                     error: platform.Foundation.NSError?
                 ) {
                     if (error != null) {
+                        activeDelegate = null
                         if (continuation.isActive) continuation.resume(false)
                         return
                     }
                     val data = didFinishProcessingPhoto.fileDataRepresentation()
                     val ok = data?.writeToFile(path, atomically = true) == true
+                    activeDelegate = null
                     if (continuation.isActive) continuation.resume(ok)
                 }
             }
 
+            activeDelegate = delegate
+            continuation.invokeOnCancellation { activeDelegate = null }
             val settings = AVCapturePhotoSettings.photoSettings()
             output.capturePhotoWithSettings(settings, delegate)
         }
 
         session.stopRunning()
-        if (!saved) return null
+        if (!saved) return CaptureOutcome.CaptureFailed
         val location = currentLocationBestEffort()
 
-        return CaptureResult(
-            localPath = path,
-            latitude = location?.latitude,
-            longitude = location?.longitude,
-            timestampIso = now
+        return CaptureOutcome.Success(
+            CaptureResult(
+                localPath = path,
+                latitude = location?.latitude,
+                longitude = location?.longitude,
+                timestampIso = now
+            )
         )
     }
 

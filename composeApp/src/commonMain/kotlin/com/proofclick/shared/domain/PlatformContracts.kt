@@ -4,9 +4,13 @@ expect class SsidProvider {
     suspend fun currentSsid(): String?
 }
 
+expect class LocationProvider {
+    suspend fun currentGeoPoint(): GeoPoint?
+}
+
 expect class CameraInitializer {
     fun isAvailable(): Boolean
-    suspend fun capture(itemName: String): CaptureResult?
+    suspend fun capture(itemName: String): CaptureOutcome
     suspend fun purgeLocalFiles(paths: List<String>)
 }
 

@@ -33,6 +33,13 @@ actual class SsidProvider {
     }
 }
 
+actual class LocationProvider {
+    actual suspend fun currentGeoPoint(): GeoPoint? = withContext(Dispatchers.IO) {
+        val location = bestEffortLocation(AndroidPlatformContext.appContext) ?: return@withContext null
+        GeoPoint(location.latitude, location.longitude)
+    }
+}
+
 actual class CameraInitializer {
     private var imageCapture: ImageCapture? = null
 
@@ -41,15 +48,15 @@ actual class CameraInitializer {
         return activity.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_ANY)
     }
 
-    actual suspend fun capture(itemName: String): CaptureResult? {
-        val activity = AndroidPlatformContext.hostActivity ?: return null
+    actual suspend fun capture(itemName: String): CaptureOutcome {
+        val activity = AndroidPlatformContext.hostActivity ?: return CaptureOutcome.CameraUnavailable
         val appContext = AndroidPlatformContext.appContext
         val granted =
             ContextCompat.checkSelfPermission(activity, Manifest.permission.CAMERA) ==
                 android.content.pm.PackageManager.PERMISSION_GRANTED
-        if (!granted) return null
+        if (!granted) return CaptureOutcome.PermissionDenied
 
-        val captureUseCase = ensureCaptureUseCase(activity) ?: return null
+        val captureUseCase = ensureCaptureUseCase(activity) ?: return CaptureOutcome.CameraUnavailable
         val now = Clock.System.now().toString()
         val folder = File(appContext.cacheDir, "proofclick").also { it.mkdirs() }
         val safeItem = itemName.lowercase().replace("[^a-zа-я0-9_-]".toRegex(), "_")
@@ -71,14 +78,16 @@ actual class CameraInitializer {
                 }
             )
         }
-        if (!saved) return null
+        if (!saved) return CaptureOutcome.CaptureFailed
 
-        val location = currentLocation(activity)
-        return CaptureResult(
-            localPath = target.absolutePath,
-            latitude = location?.latitude,
-            longitude = location?.longitude,
-            timestampIso = now
+        val location = bestEffortLocation(activity)
+        return CaptureOutcome.Success(
+            CaptureResult(
+                localPath = target.absolutePath,
+                latitude = location?.latitude,
+                longitude = location?.longitude,
+                timestampIso = now
+            )
         )
     }
 
@@ -88,21 +97,6 @@ actual class CameraInitializer {
                 runCatching { File(path).delete() }
             }
         }
-    }
-
-    private fun currentLocation(context: Context): Location? {
-        val fineGranted =
-            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
-                android.content.pm.PackageManager.PERMISSION_GRANTED
-        val coarseGranted =
-            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
-                android.content.pm.PackageManager.PERMISSION_GRANTED
-        if (!fineGranted && !coarseGranted) return null
-
-        val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-        val gps = runCatching { locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER) }.getOrNull()
-        val network = runCatching { locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) }.getOrNull()
-        return listOfNotNull(gps, network).maxByOrNull { it.time }
     }
 
     private suspend fun ensureCaptureUseCase(activity: androidx.activity.ComponentActivity): ImageCapture? {
@@ -117,24 +111,21 @@ actual class CameraInitializer {
                             if (continuation.isActive) continuation.resume(null)
                             return@addListener
                         }
-
                         val capture =
                             ImageCapture.Builder()
                                 .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                                 .build()
-                        val selector = CameraSelector.DEFAULT_BACK_CAMERA
-
                         val bound =
                             runCatching {
                                 provider.unbindAll()
-                                provider.bindToLifecycle(activity, selector, capture)
+                                provider.bindToLifecycle(activity, CameraSelector.DEFAULT_BACK_CAMERA, capture)
                             }.isSuccess
-
                         if (continuation.isActive) {
                             if (bound) {
                                 imageCapture = capture
                                 continuation.resume(capture)
                             } else {
+                                imageCapture = null  // invalidate stale cache on bind failure
                                 continuation.resume(null)
                             }
                         }
@@ -144,6 +135,21 @@ actual class CameraInitializer {
             }
         }
     }
+}
+
+private fun bestEffortLocation(context: Context): Location? {
+    val fineGranted =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+    val coarseGranted =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+    if (!fineGranted && !coarseGranted) return null
+
+    val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+    val gps = runCatching { locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER) }.getOrNull()
+    val network = runCatching { locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) }.getOrNull()
+    return listOfNotNull(gps, network).maxByOrNull { it.time }
 }
 
 actual class HapticFeedbackDriver {

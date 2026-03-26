@@ -1,6 +1,7 @@
 package com.proofclick.shared.presentation
 
 sealed interface ProofClickIntent {
+    data class SetLanguage(val language: AppLanguage) : ProofClickIntent
     data object ShowPermissionRationale : ProofClickIntent
     data object DismissPermissionRationale : ProofClickIntent
     data object SaveHomeDefinition : ProofClickIntent

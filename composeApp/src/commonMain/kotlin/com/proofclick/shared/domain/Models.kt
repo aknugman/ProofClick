@@ -25,6 +25,11 @@ data class HomeDefinition(
     val radiusMeters: Int = 100
 )
 
+data class GeoPoint(
+    val latitude: Double,
+    val longitude: Double
+)
+
 data class ProofPhoto(
     val id: String,
     val itemName: String,
@@ -51,3 +56,10 @@ data class CaptureResult(
     val longitude: Double?,
     val timestampIso: String
 )
+
+sealed interface CaptureOutcome {
+    data class Success(val result: CaptureResult) : CaptureOutcome
+    data object PermissionDenied : CaptureOutcome
+    data object CameraUnavailable : CaptureOutcome
+    data object CaptureFailed : CaptureOutcome
+}
