@@ -1,0 +1,77 @@
+CREATE TABLE checklist_template (
+    id TEXT NOT NULL PRIMARY KEY,
+    name TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE home_config (
+    id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+    home_ssid TEXT,
+    latitude REAL,
+    longitude REAL,
+    radius_m INTEGER NOT NULL DEFAULT 100,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE proof_session (
+    id TEXT NOT NULL PRIMARY KEY,
+    mode TEXT NOT NULL,
+    status TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    signed_at TEXT,
+    latitude REAL,
+    longitude REAL,
+    confirmed_manually INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE proof_photo (
+    id TEXT NOT NULL PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES proof_session(id) ON DELETE CASCADE,
+    item_name TEXT NOT NULL,
+    local_path TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    overlay_text TEXT NOT NULL
+);
+
+selectChecklist:
+SELECT * FROM checklist_template ORDER BY created_at ASC;
+
+upsertChecklist:
+INSERT OR REPLACE INTO checklist_template(id, name, enabled, created_at)
+VALUES (?, ?, ?, ?);
+
+deleteChecklistById:
+DELETE FROM checklist_template WHERE id = ?;
+
+upsertHomeConfig:
+INSERT OR REPLACE INTO home_config(id, home_ssid, latitude, longitude, radius_m, updated_at)
+VALUES (1, ?, ?, ?, ?, ?);
+
+selectHomeConfig:
+SELECT * FROM home_config WHERE id = 1;
+
+insertSession:
+INSERT INTO proof_session(id, mode, status, created_at, signed_at, latitude, longitude, confirmed_manually)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+
+updateSessionStatus:
+UPDATE proof_session
+SET status = ?, signed_at = ?, confirmed_manually = ?
+WHERE id = ?;
+
+selectLatestSession:
+SELECT * FROM proof_session ORDER BY created_at DESC LIMIT 1;
+
+insertPhoto:
+INSERT INTO proof_photo(id, session_id, item_name, local_path, created_at, overlay_text)
+VALUES (?, ?, ?, ?, ?, ?);
+
+selectPhotosBySession:
+SELECT * FROM proof_photo WHERE session_id = ? ORDER BY created_at ASC;
+
+deleteAllPhotos:
+DELETE FROM proof_photo;
+
+deleteOldSessions:
+DELETE FROM proof_session WHERE created_at < ?;

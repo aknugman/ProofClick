@@ -1,0 +1,18 @@
+# Gradle and build outputs
+.gradle/
+**/build/
+
+# IDE files
+.idea/
+.vscode/
+*.iml
+
+# Kotlin/Native and tooling
+.kotlin/
+
+# Local machine settings
+local.properties
+
+# OS files
+.DS_Store
+Thumbs.db
